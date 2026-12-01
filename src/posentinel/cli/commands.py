@@ -15,7 +15,7 @@ from posentinel.ai.orchestrator import TranslationAssistant
 from posentinel.analyzers.analyzer import TranslationAnalyzer
 from posentinel.cli.interactive import confirm_translation
 from posentinel.config.loader import ConfigLoader
-from posentinel.models import ScanSummary
+from posentinel.models import ModuleAuditSummary, ScanSummary
 from posentinel.parser.po_parser import PoParser
 from posentinel.parser.po_writer import PoWriter
 from posentinel.reporters.console import ConsoleReporter
@@ -111,6 +111,14 @@ class OutputFormat(StrEnum):
 class FailOnLevel(StrEnum):
     ERROR = "error"
     WARNING = "warning"
+    NONE = "none"
+
+
+class AuditFailOnLevel(StrEnum):
+    MISSING = "missing"
+    UNTRANSLATED = "untranslated"
+    ORPHANED = "orphaned"
+    ANY = "any"
     NONE = "none"
 
 
@@ -674,6 +682,103 @@ def set_cmd(
 
     exit_code = 1 if res.action == "refused" else 0
     raise typer.Exit(code=exit_code)
+
+
+def _determine_audit_exit_code(
+    summaries: list[ModuleAuditSummary],
+    fail_on: AuditFailOnLevel,
+) -> int:
+    if fail_on == AuditFailOnLevel.NONE:
+        return 0
+    if fail_on == AuditFailOnLevel.MISSING:
+        return 1 if any(s.missing_count > 0 for s in summaries) else 0
+    if fail_on == AuditFailOnLevel.UNTRANSLATED:
+        return (
+            1
+            if any((s.missing_count + s.untranslated_count + s.fuzzy_count) > 0 for s in summaries)
+            else 0
+        )
+    if fail_on == AuditFailOnLevel.ORPHANED:
+        return 1 if any(s.orphaned_count > 0 for s in summaries) else 0
+    return (
+        1
+        if any(
+            (s.missing_count + s.untranslated_count + s.fuzzy_count + s.orphaned_count) > 0
+            for s in summaries
+        )
+        else 0
+    )
+
+
+@app.command(name="audit")
+def audit_cmd(
+    target: Annotated[
+        Path,
+        typer.Argument(help="Diretório de módulo Odoo (__manifest__.py) ou raiz de addons"),
+    ],
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", "--target-lang", help="Idioma alvo do arquivo .po (ex: pt_BR)"),
+    ] = None,
+    po: Annotated[
+        Path | None,
+        typer.Option("--po", help="Caminho explícito do arquivo .po (apenas módulo único)"),
+    ] = None,
+    output_format: Annotated[
+        OutputFormat,
+        typer.Option("--format", help="Formato de saída (console ou json)"),
+    ] = OutputFormat.CONSOLE,
+    fail_on: Annotated[
+        AuditFailOnLevel,
+        typer.Option(
+            "--fail-on",
+            help="Critério de falha: missing, untranslated, orphaned, any ou none",
+        ),
+    ] = AuditFailOnLevel.ANY,
+    ignore_orphans: Annotated[
+        bool,
+        typer.Option("--ignore-orphans", help="Omite termos órfãos presentes apenas no .po"),
+    ] = False,
+    include_tests: Annotated[
+        bool,
+        typer.Option("--include-tests", help="Inclui diretório tests/ na varredura do módulo"),
+    ] = False,
+    config_opt: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Caminho explícito para o arquivo de configuração posentinel.toml.",
+        ),
+    ] = None,
+) -> None:
+    """Audita deterministicamente termos entre código-fonte Odoo (.py/.xml/.js) e .po."""
+    from posentinel.analyzers.sync_auditor import AuditOperationalError, SyncAuditor
+    from posentinel.reporters.audit_console import AuditConsoleReporter
+    from posentinel.reporters.audit_json import AuditJsonReporter
+
+    config = ConfigLoader().load(target, config_file=config_opt)
+    eff_lang = lang if lang is not None else config.project.target_language
+
+    auditor = SyncAuditor()
+    try:
+        summaries = auditor.audit_target(
+            target=target,
+            target_lang=eff_lang,
+            explicit_po=po,
+            include_tests=include_tests,
+            ignore_orphans=ignore_orphans,
+        )
+    except AuditOperationalError as err:
+        typer.echo(f"Erro operacional: {err}", err=True)
+        raise typer.Exit(code=2) from None
+
+    if output_format == OutputFormat.JSON:
+        typer.echo(AuditJsonReporter().report(summaries))
+    else:
+        AuditConsoleReporter().report(summaries)
+
+    raise typer.Exit(code=_determine_audit_exit_code(summaries, fail_on))
 
 
 @app.command()
