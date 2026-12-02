@@ -20,9 +20,7 @@ def _setup_module(root: Path, *, full_sync: bool = False) -> Path:
         po_content = 'msgid ""\nmsgstr ""\n\nmsgid "Confirm"\nmsgstr "Confirmar"\n'
     else:
         po_content = (
-            'msgid ""\nmsgstr ""\n\n'
-            'msgid "Confirm"\nmsgstr ""\n\n'
-            'msgid "Orphan"\nmsgstr "Órfão"\n'
+            'msgid ""\nmsgstr ""\n\nmsgid "Confirm"\nmsgstr ""\n\nmsgid "Orphan"\nmsgstr "Órfão"\n'
         )
     (mod / "i18n" / "pt_BR.po").write_text(po_content, encoding="utf-8")
     return mod

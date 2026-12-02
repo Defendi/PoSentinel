@@ -99,8 +99,10 @@ class XmlTermExtractor:
 
         line = line_map.get(id(elem), 1)
         current_model = elem.attrib.get("model", record_model) if tag == "record" else record_model
-        is_template_scope = in_template or tag == "template" or (
-            tag == "field" and elem.attrib.get("name") == "arch"
+        is_template_scope = (
+            in_template
+            or tag == "template"
+            or (tag == "field" and elem.attrib.get("name") == "arch")
         )
 
         # 1. Atributos traduzíveis padrão Odoo
@@ -166,8 +168,8 @@ class XmlTermExtractor:
         source: TermSource,
         context: str | None = None,
     ) -> None:
-        normalized = normalize_term(raw_text.strip()) if context == "qweb" else normalize_term(
-            raw_text
+        normalized = (
+            normalize_term(raw_text.strip()) if context == "qweb" else normalize_term(raw_text)
         )
         if not is_translatable_text(normalized):
             return

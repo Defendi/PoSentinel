@@ -19,7 +19,7 @@ _JS_COMMENT_RE = re.compile(
 # Captura _t("..."), _t('...'), _lt("..."), _lt('...') e template literals sem ${...}
 _JS_TRANS_RE = re.compile(
     r"""\b(?P<fn>_lt|_t)\s*\(\s*(?:"""
-    r'''"(?P<dq>(?:\\.|[^"\\])*)"|'''
+    r""""(?P<dq>(?:\\.|[^"\\])*)"|"""
     r"""'(?P<sq>(?:\\.|[^'\\])*)'|"""
     r"""`(?P<bt>(?:\\.|[^`$\\])*)`"""
     r""")\s*(?:,|\))""",

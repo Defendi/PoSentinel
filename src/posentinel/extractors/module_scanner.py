@@ -75,9 +75,7 @@ class OdooModuleScanner:
             return [DiscoveredModule(name=target.name, root_path=target, po_path=po_path)]
 
         if explicit_po is not None:
-            raise ValueError(
-                "A opção '--po' só pode ser usada ao auditar um único módulo Odoo."
-            )
+            raise ValueError("A opção '--po' só pode ser usada ao auditar um único módulo Odoo.")
 
         modules: list[DiscoveredModule] = []
         for child in sorted(target.iterdir()):
@@ -86,9 +84,7 @@ class OdooModuleScanner:
                 modules.append(DiscoveredModule(name=child.name, root_path=child, po_path=po_path))
 
         if not modules:
-            raise ValueError(
-                f"Nenhum módulo Odoo (com __manifest__.py) encontrado em '{target}'."
-            )
+            raise ValueError(f"Nenhum módulo Odoo (com __manifest__.py) encontrado em '{target}'.")
         return modules
 
     def extract_module(
@@ -113,9 +109,7 @@ class OdooModuleScanner:
                 rel = file_path.relative_to(module.root_path).as_posix()
                 warnings.append(f"Falha ao analisar '{rel}': {err}")
 
-        ordered = tuple(
-            sorted(terms, key=lambda t: (t.file_path, t.line, t.msgid, t.source.value))
-        )
+        ordered = tuple(sorted(terms, key=lambda t: (t.file_path, t.line, t.msgid, t.source.value)))
         return ModuleExtractionResult(
             module=module,
             terms=ordered,
