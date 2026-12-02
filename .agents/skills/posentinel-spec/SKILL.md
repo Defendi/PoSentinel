@@ -85,9 +85,16 @@ src/posentinel/
 ├── __init__.py
 ├── __main__.py
 ├── models/
+│   ├── audit.py        # TermSource, SyncStatus, ExtractedTerm, TermAuditItem, ModuleAuditSummary
 │   ├── entry.py        # TranslationEntry, OdooMetadata, Severity
 │   ├── issue.py        # Issue
 │   └── result.py       # ScanSummary
+├── extractors/
+│   ├── base.py         # TermExtractor (Protocol) e utilitários
+│   ├── python_ast.py   # PythonAstExtractor (ast)
+│   ├── xml_extractor.py # XmlTermExtractor (expat + ElementTree)
+│   ├── js_extractor.py # JsTermExtractor (_t / _lt)
+│   └── module_scanner.py # OdooModuleScanner (__manifest__.py)
 ├── parser/
 │   └── po_parser.py    # PoParser — encapsula polib
 ├── rules/
@@ -98,10 +105,14 @@ src/posentinel/
 │   ├── syntax.py       # PO005 (InvalidMarkupRule)
 │   ├── fuzzy.py        # PO006 (FuzzyTranslationRule)
 │   ├── glossary.py     # PO007 (GlossaryRule)
+│   ├── odoo.py         # PO008 (OdooFormatRule)
 │   └── punctuation.py  # PO010 (PunctuationSpacingRule)
 ├── analyzers/
-│   └── analyzer.py     # TranslationAnalyzer — orquestra parser + engine
+│   ├── analyzer.py     # TranslationAnalyzer — orquestra parser + engine
+│   └── sync_auditor.py # SyncAuditor — reconciliação bidirecional Código <-> .po
 ├── reporters/
+│   ├── audit_console.py # AuditConsoleReporter (Rich)
+│   ├── audit_json.py   # AuditJsonReporter
 │   ├── console.py      # ConsoleReporter (Rich)
 │   └── json.py         # JsonReporter
 ├── cli/
@@ -236,6 +247,9 @@ posentinel lookup <po_file> <msgid> [--context <ctx>] [--similar <n>] [--format 
 
 # Atualização atômica e cirúrgica de entrada (preserva CRLF/LF e chmod)
 posentinel set <po_file> <msgid> <msgstr> [--context <ctx>] [--ref <source_ref>] [--force] [--dry-run] [--format console|json]
+
+# Auditoria bidirecional determinística (Código Odoo <-> .po)
+posentinel audit <target> [--lang <locale>] [--po <file>] [--format console|json] [--fail-on missing|untranslated|orphaned|any|none] [--ignore-orphans] [--include-tests] [--config <file>]
 
 # Utilitários
 posentinel rules

@@ -22,6 +22,7 @@ No Odoo, um erro simples de digitação em um placeholder (por exemplo, traduzir
 - **Consistência de Pontuação e Espaçamento:** Verifica correspondência de dois-pontos e pontos finais, e remove espaços indevidos antes de pontuação dupla no padrão pt_BR.
 - **Detecção de Termos Duvidosos:** Avisa sobre traduções vazias ou marcadas como `fuzzy` (desatualizadas).
 - **Edição Cirúrgica (`lookup` e `set`):** Consulta status e atualiza traduções diretamente no `.po` sem corromper quebras de linha (CRLF/LF), permissões de arquivo ou gerar diffs desnecessários.
+- **Auditoria Bidirecional Código ↔ `.po` (`audit`):** Varre deterministicamente arquivos `.py`, `.xml` e `.js` de módulos Odoo (sem precisar subir o Odoo) para detectar termos ausentes no `.po`, sem tradução, `fuzzy` ou órfãos.
 - **Formatos de Saída Versáteis:** Resultados visuais detalhados no terminal ou exportação em JSON para automações estruturadas.
 - **Assistente de Tradução (Opcional):** Integração opcional para sugerir traduções contextuais diretamente pelo terminal ou gerar subagente dedicado para Claude Code.
 
@@ -74,7 +75,24 @@ posentinel set pt_BR.po "Invoice %s" "Fatura %s"
 posentinel set pt_BR.po "Discount" "Desconto" --dry-run
 ```
 
-### 3. Integração com Pipelines (CI/CD)
+### 3. Auditoria Bidirecional Código Odoo ↔ `.po` (`audit`)
+
+Verifica offline se todos os termos traduzíveis de um módulo Odoo (`.py`, `.xml`, `.js`) existem e estão traduzidos no `.po`, além de apontar termos órfãos:
+
+```bash
+# Auditar um módulo único contra i18n/<target_language>.po
+posentinel audit ./addons/meu_modulo
+
+# Auditar todos os módulos de um diretório raiz e gerar JSON estruturado
+posentinel audit ./addons --lang pt_BR --format json
+
+# Bloquear apenas se houver termos do código ausentes no .po, ignorando órfãos
+posentinel audit ./addons/meu_modulo --fail-on missing --ignore-orphans
+```
+
+Estados reportados: `translated`, `untranslated`, `fuzzy`, `missing_in_po` e `orphaned_in_po`.
+
+### 4. Integração com Pipelines (CI/CD)
 
 O PoSentinel é ideal para barrar Pull Requests que introduzam erros de tradução. 
 Você pode ajustar o nível de rigor da análise com o parâmetro `--fail-on`:
@@ -85,6 +103,9 @@ posentinel scan pt_BR.po --fail-on error
 
 # O comando falha se houver ERROS ou AVISOS (traduções vazias, fuzzy, pontuação).
 posentinel scan pt_BR.po --fail-on warning
+
+# Audita cobertura bidirecional e falha se houver termos ausentes ou sem tradução no .po
+posentinel audit ./addons --lang pt_BR --fail-on untranslated
 ```
 
 Exemplo de uso no **GitHub Actions**:
@@ -103,7 +124,7 @@ jobs:
         run: posentinel scan ./addons --fail-on error
 ```
 
-### 4. Gerar Saída para Ferramentas Terceiras
+### 5. Gerar Saída para Ferramentas Terceiras
 
 Para exportar as falhas num formato processável, utilize `--format json`:
 

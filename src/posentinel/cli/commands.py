@@ -46,16 +46,21 @@ app = typer.Typer(
         "Guia para Claude Code e LLMs (Uso como Subagente):\n"
         "  O Claude Code pode atuar como provedor de IA sem necessidade de login ou chave de API:\n"
         "  1. Inicialize o subagente no workspace: `posentinel --init-claude`\n"
-        "  2. Obtenha diagnóstico determinístico em JSON: `posentinel scan <alvo> --format json`\n"
-        "  3. Traduza e edite as entradas apontadas (PO001 a PO006) no arquivo .po.\n"
-        "  4. Valide a conformidade até zerar erros: `posentinel scan <alvo>` (exit code 0).\n\n"
+        "  2. Audite termos do módulo vs .po: `posentinel audit <modulo> --format json`\n"
+        "  3. Obtenha diagnóstico determinístico do .po: `posentinel scan <alvo> --format json`\n"
+        "  4. Traduza e corrija via `posentinel set` (PO001 a PO010) até zerar erros:\n"
+        "     `posentinel scan <alvo>` (exit code 0).\n\n"
         "Conectando à IA via API direta (Opcional):\n"
         "  Para sugestões automáticas via SDK Anthropic, exporte ANTHROPIC_API_KEY ou use SSO.\n\n"
         "Exemplos:\n\n"
         "  posentinel --init-claude\n"
+        "  posentinel audit ./addons/sale\n"
+        "  posentinel audit ./addons --lang pt_BR --format json\n"
         "  posentinel scan pt_BR.po\n"
         "  posentinel scan ./addons/sale/i18n --format json\n"
         "  posentinel scan pt_BR.po --fail-on warning\n"
+        "  posentinel lookup pt_BR.po \"Invoice %s\"\n"
+        "  posentinel set pt_BR.po \"Invoice %s\" \"Fatura %s\"\n"
         "  posentinel rules\n"
         "  posentinel version"
     ),
@@ -450,7 +455,13 @@ Você atua de modo autônomo e rigoroso garantindo qualidade total de tradução
 
 ## Seu Fluxo de Trabalho Determinístico
 
-1. **Diagnóstico Estruturado:**
+1. **Auditoria Bidirecional (Código Odoo <-> .po):**
+   Quando estiver atuando em um módulo Odoo, verifique termos ausentes ou órfãos:
+   ```bash
+   posentinel audit <caminho_do_modulo> --format json
+   ```
+
+2. **Diagnóstico Estruturado do .po:**
    Execute a análise determinística usando o PoSentinel sem IA (linter estático):
    ```bash
    posentinel scan <caminho_ou_arquivo.po> --format json
@@ -710,7 +721,28 @@ def _determine_audit_exit_code(
     )
 
 
-@app.command(name="audit")
+@app.command(
+    name="audit",
+    epilog=(
+        "Estados classificados na reconciliação Código Odoo <-> .po:\n"
+        "  translated     Presente no código e no .po com tradução válida e não-fuzzy.\n"
+        "  untranslated   Presente em ambos, porém com msgstr vazio.\n"
+        "  fuzzy          Presente em ambos, porém marcado com flag #, fuzzy.\n"
+        "  missing_in_po  Presente no código (.py/.xml/.js) e ausente no .po.\n"
+        "  orphaned_in_po Presente no .po e não encontrado no código-fonte.\n\n"
+        "Códigos de saída (exit codes):\n"
+        "  0  Nenhuma divergência no critério definido por --fail-on.\n"
+        "  1  Divergências encontradas dentro do critério --fail-on.\n"
+        "  2  Erro operacional (caminho inválido, sem __manifest__.py ou .po corrompido).\n\n"
+        "Exemplos:\n\n"
+        "  posentinel audit ./addons/meu_modulo\n"
+        "      Audita um módulo único contra i18n/<target_language>.po.\n\n"
+        "  posentinel audit ./addons --lang pt_BR --format json\n"
+        "      Audita todos os módulos da raiz e emite JSON estruturado.\n\n"
+        "  posentinel audit ./addons/meu_modulo --fail-on missing --ignore-orphans\n"
+        "      Falha apenas se houver termos do código ausentes no .po."
+    ),
+)
 def audit_cmd(
     target: Annotated[
         Path,

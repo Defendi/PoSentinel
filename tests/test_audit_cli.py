@@ -61,3 +61,16 @@ def test_audit_cli_fail_on_variants_and_console(tmp_path: Path) -> None:
 def test_audit_cli_operational_error_returns_exit_2(tmp_path: Path) -> None:
     res = runner.invoke(app, ["audit", str(tmp_path / "does_not_exist")])
     assert res.exit_code == 2
+
+
+def test_cli_help_includes_audit_examples_and_exit_codes() -> None:
+    root_help = runner.invoke(app, ["--help"])
+    assert root_help.exit_code == 0
+    assert "posentinel audit" in root_help.stdout
+    assert "PO001 a PO010" in root_help.stdout
+
+    audit_help = runner.invoke(app, ["audit", "--help"])
+    assert audit_help.exit_code == 0
+    assert "missing_in_po" in audit_help.stdout
+    assert "orphaned_in_po" in audit_help.stdout
+    assert "Códigos de saída" in audit_help.stdout
