@@ -3,9 +3,10 @@
 import json
 from io import StringIO
 
+import pytest
 from rich.console import Console
 
-from posentinel.models import Issue, ScanSummary, Severity
+from posentinel.models import Issue, ScanSummary, Severity, TranslationChange
 from posentinel.reporters.console import ConsoleReporter
 from posentinel.reporters.json import JsonReporter
 
@@ -105,6 +106,49 @@ class TestConsoleReporter:
 
         assert reporter is not None
 
+    def test_renders_translation_changes_table_when_changes_provided(self) -> None:
+        reporter, console = _make_console_reporter()
+        summary = ScanSummary(file_path="pt_BR.po", locale="pt_BR", total_entries=2, issues=[])
+        changes = {
+            "pt_BR.po": [
+                TranslationChange(
+                    msgid="Save",
+                    old_msgstr="Guardar",
+                    new_msgstr="Salvar",
+                    issue_code="PO004",
+                    applied=True,
+                ),
+                TranslationChange(
+                    msgid="Hello %s",
+                    old_msgstr="Oi",
+                    new_msgstr="Olá %d",
+                    issue_code="PO001",
+                    applied=False,
+                ),
+            ]
+        }
+
+        reporter.report([summary], changes=changes)
+
+        output = console.export_text()
+        assert "Traduções (IA)" in output
+        for expected in ("PO004", "Save", "Guardar", "Salvar", "✓"):
+            assert expected in output
+        for expected in ("PO001", "Hello %s", "Oi", "Olá %d", "✗"):
+            assert expected in output
+
+    @pytest.mark.parametrize("changes", [None, {}])
+    def test_omits_translation_changes_table_when_changes_none_or_empty(
+        self, changes: dict[str, list[TranslationChange]] | None
+    ) -> None:
+        reporter, console = _make_console_reporter()
+        summary = ScanSummary(file_path="pt_BR.po", locale="pt_BR", total_entries=1, issues=[])
+
+        reporter.report([summary], changes=changes)
+
+        output = console.export_text()
+        assert "Traduções (IA)" not in output
+
 
 class TestJsonReporter:
     def test_produces_valid_json(self) -> None:
@@ -178,3 +222,56 @@ class TestJsonReporter:
         payload = json.loads(reporter.report(summaries))
 
         assert len(payload["results"]) == 2
+
+    def test_includes_ai_changes_when_changes_provided(self) -> None:
+        reporter = JsonReporter()
+        summary = ScanSummary(file_path="pt_BR.po", locale="pt_BR", total_entries=2, issues=[])
+        changes = {
+            "pt_BR.po": [
+                TranslationChange(
+                    msgid="Save",
+                    old_msgstr="Guardar",
+                    new_msgstr="Salvar",
+                    issue_code="PO004",
+                    applied=True,
+                ),
+                TranslationChange(
+                    msgid="Hello %s",
+                    old_msgstr="Oi",
+                    new_msgstr="Olá %d",
+                    issue_code="PO001",
+                    applied=False,
+                ),
+            ]
+        }
+
+        payload = json.loads(reporter.report([summary], changes=changes))
+        result = payload["results"][0]
+
+        assert result["ai_changes"] == [
+            {
+                "code": "PO004",
+                "msgid": "Save",
+                "old_msgstr": "Guardar",
+                "new_msgstr": "Salvar",
+                "applied": True,
+            },
+            {
+                "code": "PO001",
+                "msgid": "Hello %s",
+                "old_msgstr": "Oi",
+                "new_msgstr": "Olá %d",
+                "applied": False,
+            },
+        ]
+
+    @pytest.mark.parametrize("changes", [None, {}])
+    def test_omits_ai_changes_when_changes_none_or_empty(
+        self, changes: dict[str, list[TranslationChange]] | None
+    ) -> None:
+        reporter = JsonReporter()
+        summary = ScanSummary(file_path="pt_BR.po", locale="pt_BR", total_entries=1, issues=[])
+
+        payload = json.loads(reporter.report([summary], changes=changes))
+
+        assert "ai_changes" not in payload["results"][0]
