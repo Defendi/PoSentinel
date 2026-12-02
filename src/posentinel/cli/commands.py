@@ -59,8 +59,8 @@ app = typer.Typer(
         "  posentinel scan pt_BR.po\n"
         "  posentinel scan ./addons/sale/i18n --format json\n"
         "  posentinel scan pt_BR.po --fail-on warning\n"
-        "  posentinel lookup pt_BR.po \"Invoice %s\"\n"
-        "  posentinel set pt_BR.po \"Invoice %s\" \"Fatura %s\"\n"
+        '  posentinel lookup pt_BR.po "Invoice %s"\n'
+        '  posentinel set pt_BR.po "Invoice %s" "Fatura %s"\n'
         "  posentinel rules\n"
         "  posentinel version"
     ),
@@ -302,6 +302,12 @@ def scan(
     all_changes = defaultdict(list)
 
     if eff_ai_enabled:
+        import os
+        import sys
+
+        import anthropic
+        import openai
+
         console = Console()
         suggester = None
         assistant = None
@@ -311,6 +317,8 @@ def scan(
                 continue
 
             if suggester is None:
+                auth_error = False
+                init_failed = False
                 try:
                     suggester = TranslationSuggester(
                         model=eff_model, provider=eff_provider, base_url=eff_base_url
@@ -320,18 +328,13 @@ def scan(
                         auto_translate=eff_auto,
                         confirm=lambda e, i, s: confirm_translation(e, i, s, console),
                     )
-                except Exception as e:
-                    import anthropic
-                    import openai
+                except (anthropic.AuthenticationError, openai.AuthenticationError):
+                    auth_error = True
+                    init_failed = True
+                except (anthropic.AnthropicError, openai.OpenAIError, TypeError):
+                    init_failed = True
 
-                    if not isinstance(
-                        e, (anthropic.AnthropicError, openai.OpenAIError, TypeError, Exception)
-                    ):
-                        raise e
-
-                    import os
-                    import sys
-
+                if init_failed:
                     if sys.stdout.isatty():
                         provider_name = (
                             "Anthropic" if eff_provider == "anthropic" else "OpenAI/Agnóstico"
@@ -374,7 +377,13 @@ def scan(
                                     auto_translate=eff_auto,
                                     confirm=lambda e, i, s: confirm_translation(e, i, s, console),
                                 )
-                            except Exception:
+                            except (
+                                anthropic.AuthenticationError,
+                                openai.AuthenticationError,
+                                anthropic.AnthropicError,
+                                openai.OpenAIError,
+                                TypeError,
+                            ):
                                 typer.echo("Erro: A chave fornecida é inválida.", err=True)
                                 raise typer.Exit(code=2) from None
                         else:
@@ -388,29 +397,54 @@ def scan(
                             break
                     else:
                         if translation_enabled is True:
+                            msg = (
+                                "Erro: Falha de autenticação na IA — verifique sua API Key."
+                                if auth_error
+                                else "Erro: Credenciais da IA ausentes."
+                            )
+                            typer.echo(msg, err=True)
+                            raise typer.Exit(code=2) from None
+                        if auth_error:
                             typer.echo(
-                                "Erro: Credenciais da IA ausentes.",
+                                "Aviso: Falha de autenticação na IA — executando apenas o linter.",
                                 err=True,
                             )
-                            raise typer.Exit(code=2) from None
                         eff_ai_enabled = False
                         break
 
-            try:
-                parse_result = PoParser().parse_file(Path(summary.file_path))
-                entries_by_msgid = {e.msgid: e for e in parse_result.entries}
+            parse_result = PoParser().parse_file(Path(summary.file_path))
+            entries_by_msgid = {e.msgid: e for e in parse_result.entries}
 
-                assert assistant is not None
+            assert assistant is not None
+            try:
                 changes = assistant.process(summary, entries_by_msgid, eff_source, eff_target_lang)
-                if changes:
-                    all_changes[summary.file_path] = changes
-                    PoWriter().apply_changes(Path(summary.file_path), changes)
-            except Exception:
+            except (anthropic.AuthenticationError, openai.AuthenticationError):
                 if translation_enabled is True:
-                    typer.echo("Erro: Falha de rede ou autenticação durante o uso da IA.", err=True)
+                    typer.echo(
+                        "Erro: Falha de autenticação na IA — verifique sua API Key.",
+                        err=True,
+                    )
                     raise typer.Exit(code=2) from None
+                typer.echo(
+                    "Aviso: Falha de autenticação na IA — executando apenas o linter.",
+                    err=True,
+                )
                 eff_ai_enabled = False
                 break
+            except (anthropic.AnthropicError, openai.OpenAIError):
+                if translation_enabled is True:
+                    typer.echo("Erro: Falha de rede ou SDK durante o uso da IA.", err=True)
+                    raise typer.Exit(code=2) from None
+                typer.echo(
+                    "Aviso: Falha de rede ou SDK na IA — executando apenas o linter.",
+                    err=True,
+                )
+                eff_ai_enabled = False
+                break
+
+            if changes:
+                all_changes[summary.file_path] = changes
+                PoWriter().apply_changes(Path(summary.file_path), changes)
 
     if eff_format == OutputFormat.JSON:
         typer.echo(JsonReporter().report(summaries, all_changes if all_changes else None))

@@ -6,12 +6,16 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import anthropic
 import pytest
 from typer.testing import CliRunner
 
 from posentinel import __version__
+from posentinel.ai.models import TranslationSuggestion
 from posentinel.cli.commands import app
+from posentinel.models import Issue, TranslationEntry
 
 runner = CliRunner()
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -225,3 +229,218 @@ class TestMainEntryPoint:
             runpy.run_module("posentinel", run_name="__main__")
 
         assert exc_info.value.code == 0
+
+
+def _make_auth_error() -> anthropic.AuthenticationError:
+    response = MagicMock(status_code=401, headers={})
+    return anthropic.AuthenticationError("Invalid API key", response=response, body=None)
+
+
+class _StubSuggester:
+    def __init__(self, msgstr: str = "Olá", *, raise_auth_error: bool = False) -> None:
+        self._msgstr = msgstr
+        self._raise_auth_error = raise_auth_error
+
+    def suggest(
+        self,
+        _entry: TranslationEntry,
+        _issue: Issue,
+        _source_language: str,
+        _target_language: str,
+    ) -> TranslationSuggestion:
+        if self._raise_auth_error:
+            raise _make_auth_error()
+        return TranslationSuggestion(msgstr=self._msgstr)
+
+
+class TestScanAiTranslation:
+    def test_no_translation_does_not_instantiate_suggester(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "posentinel.toml").write_text("[ai]\nenabled = true\n", encoding="utf-8")
+        po_file = tmp_path / "pt_BR.po"
+        po_file.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        called = False
+
+        def _fail_factory(**_kwargs: object) -> object:
+            nonlocal called
+            called = True
+            raise AssertionError("TranslationSuggester não deveria ser instanciado")
+
+        monkeypatch.setattr("posentinel.cli.commands.TranslationSuggester", _fail_factory)
+
+        result = runner.invoke(app, ["scan", str(po_file), "--no-translation"])
+
+        assert result.exit_code == 0
+        assert called is False
+
+    def test_translation_auto_translate_console_and_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, object] = {}
+
+        def _fake_factory(
+            model: str, provider: str = "anthropic", base_url: str | None = None
+        ) -> _StubSuggester:
+            captured["model"] = model
+            captured["provider"] = provider
+            captured["base_url"] = base_url
+            return _StubSuggester(msgstr="Olá")
+
+        monkeypatch.setattr("posentinel.cli.commands.TranslationSuggester", _fake_factory)
+
+        po_console = tmp_path / "console.po"
+        po_console.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        res_console = runner.invoke(
+            app,
+            [
+                "scan",
+                str(po_console),
+                "--translation",
+                "--auto-translate",
+                "--ai-model",
+                "claude-3-5-haiku-latest",
+            ],
+        )
+
+        assert res_console.exit_code == 0
+        assert captured["model"] == "claude-3-5-haiku-latest"
+        assert 'msgstr "Olá"' in po_console.read_text(encoding="utf-8")
+        assert "Traduções (IA)" in res_console.stdout
+        assert "Olá" in res_console.stdout
+
+        po_json = tmp_path / "json_out.po"
+        po_json.write_text('msgid "World"\nmsgstr ""\n', encoding="utf-8")
+
+        res_json = runner.invoke(
+            app,
+            [
+                "scan",
+                str(po_json),
+                "--translation",
+                "--auto-translate",
+                "--ai-model",
+                "claude-3-5-haiku-latest",
+                "--format",
+                "json",
+            ],
+        )
+
+        assert res_json.exit_code == 0
+        payload = json.loads(res_json.stdout)
+        file_result = payload["results"][0]
+        assert "ai_changes" in file_result
+        changes = file_result["ai_changes"]
+        assert len(changes) == 1
+        assert changes[0]["msgid"] == "World"
+        assert changes[0]["new_msgstr"] == "Olá"
+        assert changes[0]["applied"] is True
+
+    def test_interactive_translation_accept_and_reject(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "posentinel.cli.commands.TranslationSuggester",
+            lambda **_kwargs: _StubSuggester(msgstr="Olá"),
+        )
+
+        po_accept = tmp_path / "accept.po"
+        po_accept.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        res_accept = runner.invoke(
+            app,
+            ["scan", str(po_accept), "--translation", "--no-auto-translate"],
+            input="y\n",
+        )
+
+        assert res_accept.exit_code == 0
+        assert "Aplicar esta tradução?" in res_accept.stdout
+        assert "Traduções (IA)" in res_accept.stdout
+        assert 'msgstr "Olá"' in po_accept.read_text(encoding="utf-8")
+
+        po_reject = tmp_path / "reject.po"
+        po_reject.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        res_reject = runner.invoke(
+            app,
+            ["scan", str(po_reject), "--translation", "--no-auto-translate"],
+            input="n\n",
+        )
+
+        assert res_reject.exit_code == 0
+        assert "Aplicar esta tradução?" in res_reject.stdout
+        assert 'msgstr ""' in po_reject.read_text(encoding="utf-8")
+
+    def test_auth_error_on_init_mandatory_returns_exit_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        po_file = tmp_path / "pt_BR.po"
+        po_file.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        def _raise_auth(**_kwargs: object) -> object:
+            raise _make_auth_error()
+
+        monkeypatch.setattr("posentinel.cli.commands.TranslationSuggester", _raise_auth)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+
+        result = runner.invoke(app, ["scan", str(po_file), "--translation"])
+
+        assert result.exit_code == 2
+        assert "Falha de autenticação na IA" in result.stderr
+        assert "API Key" in result.stderr
+
+    def test_auth_error_on_init_optional_falls_back_to_linter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "posentinel.toml").write_text("[ai]\nenabled = true\n", encoding="utf-8")
+        po_file = tmp_path / "pt_BR.po"
+        po_file.write_text('msgid "Hello %s"\nmsgstr "Olá"\n', encoding="utf-8")
+
+        def _raise_auth(**_kwargs: object) -> object:
+            raise _make_auth_error()
+
+        monkeypatch.setattr("posentinel.cli.commands.TranslationSuggester", _raise_auth)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+
+        result = runner.invoke(app, ["scan", str(po_file)])
+
+        assert result.exit_code == 1
+        assert "FAILED" in result.stdout
+        assert "Falha de autenticação na IA" in result.stderr
+
+    def test_auth_error_on_suggest_mandatory_returns_exit_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        po_file = tmp_path / "pt_BR.po"
+        po_file.write_text('msgid "Hello"\nmsgstr ""\n', encoding="utf-8")
+
+        monkeypatch.setattr(
+            "posentinel.cli.commands.TranslationSuggester",
+            lambda **_kwargs: _StubSuggester(raise_auth_error=True),
+        )
+
+        result = runner.invoke(app, ["scan", str(po_file), "--translation"])
+
+        assert result.exit_code == 2
+        assert "Falha de autenticação na IA" in result.stderr
+        assert "API Key" in result.stderr
+
+    def test_auth_error_on_suggest_optional_falls_back_to_linter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "posentinel.toml").write_text("[ai]\nenabled = true\n", encoding="utf-8")
+        po_file = tmp_path / "pt_BR.po"
+        po_file.write_text('msgid "Hello %s"\nmsgstr "Olá"\n', encoding="utf-8")
+
+        monkeypatch.setattr(
+            "posentinel.cli.commands.TranslationSuggester",
+            lambda **_kwargs: _StubSuggester(raise_auth_error=True),
+        )
+
+        result = runner.invoke(app, ["scan", str(po_file)])
+
+        assert result.exit_code == 1
+        assert "FAILED" in result.stdout
+        assert "Falha de autenticação na IA" in result.stderr
